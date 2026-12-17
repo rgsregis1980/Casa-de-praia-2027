@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Casa de Praia 2027</title>
+<style>
+:root{--sea:#087e83;--sand:#fff5df;--ink:#153b3d;--mint:#d9f3e9}
+*{box-sizing:border-box}body{margin:0;background:#f3fbf8;color:var(--ink);font:16px system-ui, sans-serif}
+header{background:linear-gradient(135deg,#087e83,#12a5a0);color:white;padding:28px 18px 22px}
+header h1{margin:0;font-size:28px}header p{margin:6px 0 0}
+main{max-width:850px;margin:auto;padding:16px}
+.panel{background:white;border-radius:18px;padding:18px;margin:14px 0;box-shadow:0 4px 18px #164d4a12}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+nav button,.btn{border:0;border-radius:12px;padding:11px 14px;background:var(--sea);color:white;font-weight:650;cursor:pointer}
+nav button{background:#dff2ed;color:#145052}nav button.active{background:var(--sea);color:white}
+input,select{width:100%;padding:12px;border:1px solid #c9ded8;border-radius:10px;margin:6px 0 12px;font:inherit}
+label{font-size:14px;font-weight:650}form{margin-top:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}
+.stat{background:var(--sand);padding:14px;border-radius:14px}.stat strong{display:block;font-size:23px}
+.item{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #edf2ef}
+.muted{color:#617b78;font-size:13px}.hidden{display:none!important}.notice{background:#fff3d2;padding:12px;border-radius:12px}
+.danger{background:#a33b36}.success{color:#16744b}.right{float:right}
+</style>
+</head>
+<body>
+<header><h1>🏖️ Casa de Praia 2027</h1><p>Sol, mar e organização para todo mundo.</p></header>
+<main>
+<section class="panel" id="setup">
+<h2>Conectar o espaço compartilhado</h2>
+<p class="muted">Esta versão usa Supabase para sincronizar os dados entre celulares. Configure as credenciais do projeto abaixo.</p>
+<label>URL do projeto Supabase</label><input id="sbUrl" placeholder="https://SEU-PROJETO.supabase.co">
+<label>Chave pública (anon key)</label><input id="sbKey" placeholder="Chave pública do projeto">
+<button class="btn" id="connect">Conectar</button>
+<p id="setupMsg" class="muted">As credenciais ficam salvas somente neste navegador.</p>
+</section>
+<section class="panel hidden" id="auth">
+<h2>Acesso por convite</h2>
+<p class="muted">Entre com seu e-mail e senha. O administrador precisa cadastrar seu e-mail no grupo no Supabase.</p>
+<label>E-mail</label><input id="email" type="email" autocomplete="email">
+<label>Senha</label><input id="password" type="password" autocomplete="current-password">
+<button class="btn" id="login">Entrar</button>
+<button class="btn" id="signup" style="background:#4e7774">Criar conta convidada</button>
+<button class="btn danger" id="logout">Sair</button>
+<p id="authMsg" class="muted"></p>
+</section>
+<section class="hidden" id="app">
+<nav>
+<button class="active" data-tab="home">Início</button><button data-tab="people">Participantes</button>
+<button data-tab="expenses">Despesas</button><button data-tab="shopping">Compras</button><button data-tab="payments">Pagamentos</button>
+</nav>
+<section class="panel tab" id="home"><h2>Resumo da viagem ☀️</h2>
+<div class="grid"><div class="stat"><span>Participantes</span><strong id="peopleCount">0</strong></div>
+<div class="stat"><span>Despesas</span><strong id="total">R$ 0,00</strong></div>
+<div class="stat"><span>Por pessoa</span><strong id="perPerson">R$ 0,00</strong></div></div>
+<p class="muted">Os dados são compartilhados entre os membros autorizados do grupo.</p></section>
+<section class="panel tab hidden" id="people"><h2>Participantes</h2><div id="peopleList"></div></section>
+<section class="panel tab hidden" id="expenses"><h2>Registrar despesa</h2>
+<form id="expenseForm"><label>Descrição</label><input id="expenseName" required placeholder="Ex.: mercado"><label>Valor (R$)</label><input id="expenseValue" type="number" min=".01" step=".01" required><button class="btn">Salvar despesa</button></form><div id="expenseList"></div></section>
+<section class="panel tab hidden" id="shopping"><h2>Lista de compras</h2>
+<form id="shoppingForm"><label>Produto</label><input id="productName" required placeholder="Ex.: água mineral"><button class="btn">Adicionar item</button></form><div id="shoppingList"></div></section>
+<section class="panel tab hidden" id="payments"><h2>Pagamentos</h2><p class="muted">Divisão igualitária estimada com base nas despesas cadastradas.</p><div id="paymentList"></div></section>
+</section>
+<p class="notice muted">Importante: não publique a chave service_role. Use somente a chave pública anon no navegador. Configure as políticas RLS do arquivo schema.sql antes de usar com outras pessoas.</p>
+</main>
+<script type="module">
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+let sb=null, user=null, groupId=null, members=[], expenses=[], shopping=[];
+const $=id=>document.getElementById(id), money=n=>Number(n||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+function msg(id,t){$(id).textContent=t}
+$('connect').onclick=async()=>{
+ const url=$('sbUrl').value.trim(),key=$('sbKey').value.trim();
+ if(!url||!key)return msg('setupMsg','Informe a URL e a chave pública.');
+ localStorage.setItem('cp_url',url);localStorage.setItem('cp_key',key);
+ sb=createClient(url,key);$('auth').classList.remove('hidden');msg('setupMsg','Conectado. Faça login ou crie sua conta.');
+ const {data}=await sb.auth.getSession();if(data.session)await start(data.session.user);
+};
+const savedUrl=localStorage.getItem('cp_url'),savedKey=localStorage.getItem('cp_key');
+if(savedUrl&&savedKey){$('sbUrl').value=savedUrl;$('sbKey').value=savedKey;sb=createClient(savedUrl,savedKey);$('auth').classList.remove('hidden');}
+$('login').onclick=async()=>{if(!sb)return msg('authMsg','Conecte primeiro.');let {data,error}=await sb.auth.signInWithPassword({email:$('email').value,password:$('password').value});if(error)return msg('authMsg',error.message);await start(data.user)};
+$('signup').onclick=async()=>{if(!sb)return msg('authMsg','Conecte primeiro.');let {error}=await sb.auth.signUp({email:$('email').value,password:$('password').value});msg('authMsg',error?error.message:'Conta criada. Se a confirmação de e-mail estiver ativa, confirme o endereço e depois entre. O administrador deve autorizar seu acesso ao grupo.')};
+$('logout').onclick=async()=>{if(sb)await sb.auth.signOut();user=null;$('app').classList.add('hidden');msg('authMsg','Você saiu da conta.')};
+async function start(u){user=u; $('app').classList.remove('hidden');$('auth').classList.remove('hidden');msg('authMsg','Conectado como '+u.email);await loadGroup();}
+async function loadGroup(){
+ const {data:mem,error}=await sb.from('group_members').select('group_id,display_name,role').eq('user_id',user.id).limit(1).maybeSingle();
+ if(error||!mem){msg('authMsg','Conta criada, mas ainda não foi adicionada a um grupo. Peça ao administrador para autorizar seu usuário no Supabase.');$('app').classList.add('hidden');return;}
+ groupId=mem.group_id;await refresh();
+}
+async function refresh(){
+ let [m,e,s]=await Promise.all([
+ sb.from('group_members').select('user_id,display_name,role').eq('group_id',groupId),
+ sb.from('expenses').select('*').eq('group_id',groupId).order('created_at',{ascending:false}),
+ sb.from('shopping_items').select('*').eq('group_id',groupId).order('created_at',{ascending:false})
+ ]);
+ if(m.error||e.error||s.error){msg('authMsg','Erro ao carregar: '+(m.error||e.error||s.error).message);return}
+ members=m.data||[];expenses=e.data||[];shopping=s.data||[];render();
+}
+function render(){
+ const total=expenses.reduce((a,x)=>a+Number(x.amount),0),count=members.length||1;
+ $('peopleCount').textContent=members.length;$('total').textContent=money(total);$('perPerson').textContent=money(total/count);
+ $('peopleList').innerHTML=members.map(x=>`<div class="item">${esc(x.display_name||'Participante')} <span class="muted">${x.role==='admin'?'Administrador':'Convidado'}</span></div>`).join('');
+ $('expenseList').innerHTML=expenses.map(x=>`<div class="item"><span>${esc(x.description)}<small class="muted"> • ${new Date(x.created_at).toLocaleDateString('pt-BR')}</small></span><b>${money(x.amount)}</b></div>`).join('')||'<p class="muted">Nenhuma despesa ainda.</p>';
+ $('shoppingList').innerHTML=shopping.map(x=>`<div class="item"><label><input type="checkbox" data-check="${x.id}" ${x.done?'checked':''} style="width:auto;margin:0 8px 0 0">${esc(x.name)}</label><button class="btn danger" data-delete="${x.id}">Excluir</button></div>`).join('')||'<p class="muted">Lista vazia.</p>';
+ $('paymentList').innerHTML=members.map(x=>`<div class="item">${esc(x.display_name||'Participante')}<b>${money(total/count)}</b></div>`).join('');
+ document.querySelectorAll('[data-check]').forEach(el=>el.onchange=async()=>{await sb.from('shopping_items').update({done:el.checked}).eq('id',el.dataset.check);await refresh()});
+ document.querySelectorAll('[data-delete]').forEach(el=>el.onclick=async()=>{await sb.from('shopping_items').delete().eq('id',el.dataset.delete);await refresh()});
+}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+$('expenseForm').onsubmit=async ev=>{ev.preventDefault();let {error}=await sb.from('expenses').insert({group_id:groupId,description:$('expenseName').value.trim(),amount:Number($('expenseValue').value),created_by:user.id});if(error)return alert(error.message);ev.target.reset();await refresh()};
+$('shoppingForm').onsubmit=async ev=>{ev.preventDefault();let {error}=await sb.from('shopping_items').insert({group_id:groupId,name:$('productName').value.trim(),created_by:user.id});if(error)return alert(error.message);ev.target.reset();await refresh()};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('hidden',x.id!==b.dataset.tab))});
+</script>
+</body></html>
